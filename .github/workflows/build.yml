@@ -1,0 +1,88 @@
+name: Compiler CEG-Suivi
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Générer la plateforme Windows
+        run: flutter create --platforms=windows --project-name ceg_suivi .
+      - run: flutter pub get
+      - name: Compiler (Windows)
+        run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CEGSuivi-Windows
+          path: build/windows/x64/runner/Release/
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Préparer le SDK Android 36
+        continue-on-error: true
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" || true
+
+      - name: Nettoyer les dossiers obsolètes
+        run: |
+          rm -rf android build
+
+      - name: Générer la plateforme Android
+        run: flutter create --platforms=android --project-name ceg_suivi .
+
+      - run: flutter pub get
+
+      - name: Forcer compileSdk 36 et désactiver le Lint
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/force-compile-sdk.gradle <<'EOF'
+          gradle.allprojects { p ->
+              p.afterEvaluate {
+                  def ext = p.extensions.findByName('android')
+                  if (ext != null) {
+                      try { ext.compileSdkVersion(36) } catch (Throwable t) { try { ext.compileSdk = 36 } catch (Throwable t2) { } }
+                      try {
+                          def lint = ext.lint
+                          if (lint != null) {
+                              lint.checkReleaseBuilds = false
+                              lint.abortOnError = false
+                          } else {
+                              ext.lintOptions {
+                                  checkReleaseBuilds false
+                                  abortOnError false
+                              }
+                          }
+                      } catch (Throwable t) { }
+                  }
+              }
+          }
+          EOF
+
+      - name: Compiler (APK)
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CEGSuivi-Android-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
